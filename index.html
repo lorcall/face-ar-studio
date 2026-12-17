@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Face AR">
+<meta name="theme-color" content="#06070a">
+<title>Face AR Studio</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;background:#000;overflow:hidden;
+    font-family:ui-rounded,-apple-system,"SF Pro Rounded",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none}
+  #stage{position:fixed;inset:0;background:#000}
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  video{object-fit:cover}
+  video.mir{transform:scaleX(-1)}
+  canvas{pointer-events:none}
+
+  #start{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:20px;padding:32px;text-align:center;
+    background:radial-gradient(120% 90% at 50% 0%,#18212c 0%,#0b0d10 60%,#06070a 100%)}
+  #start h1{font-size:clamp(28px,6.5vw,48px);font-weight:800;letter-spacing:-.025em;color:#fff}
+  #start h1 em{font-style:normal;color:#4da3ff}
+  #start p{color:#94a2b0;font-size:clamp(13.5px,2.5vw,16.5px);line-height:1.6;max-width:36ch}
+  #go{appearance:none;border:0;cursor:pointer;padding:17px 42px;border-radius:999px;
+    font-size:18px;font-weight:700;color:#fff;background:#2b7fd4;
+    box-shadow:0 10px 34px rgba(43,127,212,.4);transition:transform .14s}
+  #go:active{transform:scale(.96)}
+  #hint{color:#59677a;font-size:12.5px;max-width:42ch;line-height:1.55}
+
+  #ui{position:fixed;left:0;right:0;bottom:0;z-index:20;
+    padding:12px 12px calc(12px + env(safe-area-inset-bottom));
+    display:flex;flex-direction:column;gap:9px;align-items:center;
+    background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,.35) 60%,transparent);
+    transition:opacity .3s,transform .3s}
+  #ui.hide{opacity:0;transform:translateY(16px);pointer-events:none}
+  .row{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .btn{appearance:none;border:1px solid rgba(255,255,255,.16);cursor:pointer;
+    background:rgba(18,22,28,.74);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+    color:#e9eef3;font-size:13px;font-weight:600;padding:9px 14px;border-radius:999px;
+    font-family:inherit;white-space:nowrap}
+  .btn.on{background:#2b7fd4;border-color:#2b7fd4;color:#fff}
+  .btn.red.on{background:#e8453c;border-color:#e8453c}
+  .sld{display:flex;align-items:center;gap:8px;background:rgba(18,22,28,.74);
+    -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+    border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:7px 14px}
+  .sld label{color:#94a2b0;font-size:11.5px;font-weight:600}
+  input[type=range]{width:82px;accent-color:#2b7fd4}
+  #thumb{width:34px;height:34px;border-radius:9px;object-fit:cover;display:none;
+    border:1.5px solid rgba(255,255,255,.4)}
+  #file{display:none}
+  #note{color:#7c8a99;font-size:11px;text-align:center;max-width:46ch;line-height:1.45}
+
+  #tap{position:fixed;inset:0;z-index:10}
+  #msg{position:fixed;left:16px;right:16px;top:calc(16px + env(safe-area-inset-top));
+    z-index:40;background:rgba(150,28,24,.95);color:#fff;padding:13px 16px;
+    border-radius:14px;font-size:13.5px;line-height:1.5;display:none}
+  #load{position:fixed;inset:0;z-index:25;display:none;align-items:center;
+    justify-content:center;background:#06070a;color:#94a2b0;font-size:15px;font-weight:600}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="vid" playsinline webkit-playsinline muted autoplay></video>
+  <canvas id="cv"></canvas>
+</div>
+
+<div id="tap"></div>
+
+<div id="ui" class="hide">
+  <div class="row">
+    <button class="btn on" id="mSanta">🎅 Santa</button>
+    <button class="btn"    id="mSwap">🙂 Face swap</button>
+    <button class="btn"    id="mOff">Plain</button>
+  </div>
+  <div class="row" id="rowSwap" style="display:none">
+    <button class="btn" id="pick">Choose photo</button>
+    <img id="thumb" alt="">
+    <div class="sld"><label>Blend</label><input type="range" id="blend" min="35" max="100" value="92"></div>
+    <button class="btn red" id="swapHat">Add hat</button>
+  </div>
+  <div class="row">
+    <button class="btn on" id="bSnow">Snow</button>
+    <button class="btn on" id="bMir">Mirror</button>
+    <div class="sld"><label>Size</label><input type="range" id="sz" min="60" max="150" value="100"></div>
+  </div>
+  <div id="note">Use a photo you have the right to use. Everything runs on this device.</div>
+</div>
+
+<input type="file" id="file" accept="image/*">
+<div id="load">Loading face tracking…</div>
+<div id="msg"></div>
+
+<div id="start">
+  <h1>Face <em>AR</em> Studio</h1>
+  <p>Live Santa costume, or swap in any face from a photo. Runs entirely on this device — nothing is uploaded anywhere.</p>
+  <button id="go">Start camera</button>
+  <p id="hint">Tap the screen to show or hide the controls. For a clean feed with no browser bars, use Share → Add to Home Screen and launch it from there.</p>
+</div>
+
+<script type="module">
+import { FilesetResolver, FaceLandmarker }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10/vision_bundle.mjs";
+
+const vid=document.getElementById('vid'), cv=document.getElementById('cv');
+const ctx=cv.getContext('2d');
+const msgBox=document.getElementById('msg'), loadBox=document.getElementById('load');
+
+const S={mode:'santa',snow:true,mirror:true,scale:1,blend:.92,swapHat:false,ready:false,busy:false};
+
+/* ============ landmark sets ============ */
+const OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const JAW=[234,93,132,58,172,136,150,149,176,148,152,377,400,378,379,365,397,288,361,323,454];
+const LBROW=[70,63,105,66,107], RBROW=[336,296,334,293,300];
+const FOREHEAD=10,CHIN=152,CHEEKL=234,CHEEKR=454,NOSEBOT=2,MOUTHL=61,MOUTHR=291,BLUSHL=50,BLUSHR=280;
+
+const SWAP=[...new Set([].concat(OVAL,LBROW,RBROW,
+  [46,53,52,65,55,285,295,282,283,276],
+  [33,160,158,133,153,144,362,385,387,263,373,380],
+  [168,6,197,195,5,4,1,19,94,2,98,327,115,344],
+  [61,40,37,0,267,270,291,321,314,17,84,91,78,13,308,14],
+  [151,9,8,108,337,69,299,104,333,117,118,119,100,47,346,347,348,329,277,266,425,411,376,352,345,116,123,147,187,205,36,142,371]
+))];
+
+/* ============ canvas sizing / mapping ============ */
+function fit(){
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  cv.width=Math.round(innerWidth*dpr); cv.height=Math.round(innerHeight*dpr);
+}
+addEventListener('resize',fit);
+addEventListener('orientationchange',()=>setTimeout(fit,250));
+fit();
+
+let MX=1,MY=1,OX=0,OY=0;
+function recalcMap(){
+  const vw=vid.videoWidth||1280, vh=vid.videoHeight||720;
+  const s=Math.max(cv.width/vw,cv.height/vh);
+  MX=vw*s; MY=vh*s; OX=(cv.width-MX)/2; OY=(cv.height-MY)/2;
+}
+function P(lm,i){
+  const p=lm[i];
+  let x=p.x*MX+OX; const y=p.y*MY+OY;
+  if(S.mirror) x=cv.width-x;
+  return {x,y};
+}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function norm(a,b){const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;return{x:dx/d,y:dy/d};}
+function blob(x,y,r,f){ctx.beginPath();ctx.arc(x,y,r,0,6.2832);ctx.fillStyle=f;ctx.fill();}
+function smoothPath(pts,close){
+  ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y);
+  for(let i=1;i<pts.length-1;i++){
+    const mx=(pts[i].x+pts[i+1].x)/2,my=(pts[i].y+pts[i+1].y)/2;
+    ctx.quadraticCurveTo(pts[i].x,pts[i].y,mx,my);
+  }
+  const L=pts[pts.length-1]; ctx.lineTo(L.x,L.y);
+  if(close) ctx.closePath();
+}
+
+/* ============ Delaunay (Bowyer–Watson) ============ */
+function orient(p,a,b){return (a.x-p.x)*(b.y-p.y)-(a.y-p.y)*(b.x-p.x);}
+function inCircum(p,a,b,c){
+  const ax=a.x-p.x,ay=a.y-p.y,bx=b.x-p.x,by=b.y-p.y,cx=c.x-p.x,cy=c.y-p.y;
+  return ((ax*ax+ay*ay)*(bx*cy-cx*by)
+        - (bx*bx+by*by)*(ax*cy-cx*ay)
+        + (cx*cx+cy*cy)*(ax*by-bx*ay)) > 0;
+}
+function delaunay(pts){
+  const n=pts.length;
+  let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;
+  for(const p of pts){mnx=Math.min(mnx,p.x);mny=Math.min(mny,p.y);mxx=Math.max(mxx,p.x);mxy=Math.max(mxy,p.y);}
+  const dm=Math.max(mxx-mnx,mxy-mny)||1, mx=(mnx+mxx)/2, my=(mny+mxy)/2;
+  const V=pts.concat([{x:mx-20*dm,y:my-dm},{x:mx,y:my+20*dm},{x:mx+20*dm,y:my-dm}]);
+  const fix=t=>orient(V[t[0]],V[t[1]],V[t[2]])<0?[t[0],t[2],t[1]]:t;
+  let tris=[fix([n,n+1,n+2])];
+  for(let i=0;i<n;i++){
+    const keep=[],edges=[];
+    for(const t of tris){
+      if(inCircum(V[i],V[t[0]],V[t[1]],V[t[2]]))
+        edges.push([t[0],t[1]],[t[1],t[2]],[t[2],t[0]]);
+      else keep.push(t);
+    }
+    tris=keep;
+    for(let a=0;a<edges.length;a++){
+      let dup=false;
+      for(let b=0;b<edges.length;b++){
+        if(a===b) continue;
+        if((edges[a][0]===edges[b][0]&&edges[a][1]===edges[b][1])||
+           (edges[a][0]===edges[b][1]&&edges[a][1]===edges[b][0])){dup=true;break;}
+      }
+      if(!dup) tris.push(fix([edges[a][0],edges[a][1],i]));
+    }
+  }
+  return tris.filter(t=>t[0]<n&&t[1]<n&&t[2]<n);
+}
+
+/* ============ face-swap source ============ */
+const src={img:null,pts:null,tris:null,mean:null};
+const fc=document.createElement('canvas'), fctx=fc.getContext('2d');
+const tiny=document.createElement('canvas'); tiny.width=tiny.height=8;
+const tctx=tiny.getContext('2d',{willReadFrequently:true});
+
+function meanOf(drawFn){
+  tctx.clearRect(0,0,8,8); drawFn(tctx);
+  const d=tctx.getImageData(0,0,8,8).data;
+  let r=0,g=0,b=0,n=0;
+  for(let i=0;i<d.length;i+=4){ if(d[i+3]>40){r+=d[i];g+=d[i+1];b+=d[i+2];n++;} }
+  return n? {r:r/n,g:g/n,b:b/n} : null;
+}
+
+async function loadPhoto(file){
+  const url=URL.createObjectURL(file);
+  const img=new Image();
+  await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url;});
+  if(!landmarker) return;
+  S.busy=true;
+  try{
+    await landmarker.setOptions({runningMode:"IMAGE"});
+    const r=landmarker.detect(img);
+    await landmarker.setOptions({runningMode:"VIDEO"});
+    S.busy=false;
+    if(!r.faceLandmarks||!r.faceLandmarks.length){
+      note('No face found in that photo. Try a clear, front-on, well-lit shot.'); return;
+    }
+    const lm=r.faceLandmarks[0];
+    src.img=img;
+    src.pts=SWAP.map(i=>({x:lm[i].x*img.width,y:lm[i].y*img.height}));
+    src.tris=delaunay(src.pts);
+    let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;
+    for(const i of OVAL){const p=lm[i];mnx=Math.min(mnx,p.x);mny=Math.min(mny,p.y);mxx=Math.max(mxx,p.x);mxy=Math.max(mxy,p.y);}
+    const bx=mnx*img.width, by=mny*img.height,
+          bw=(mxx-mnx)*img.width, bh=(mxy-mny)*img.height;
+    src.mean=meanOf(c=>c.drawImage(img,bx,by,bw,bh,0,0,8,8));
+    const th=document.getElementById('thumb');
+    th.src=url; th.style.display='block';
+    setMode('swap');
+    note('');
+  }catch(e){ S.busy=false; note('Could not read that photo.'); }
+}
+
+function drawSwap(lm,k){
+  if(!src.img||!src.tris) return;
+  const dst=SWAP.map(i=>P(lm,i));
+  let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;
+  for(const i of OVAL){const p=P(lm,i);mnx=Math.min(mnx,p.x);mny=Math.min(mny,p.y);mxx=Math.max(mxx,p.x);mxy=Math.max(mxy,p.y);}
+  const pad=(mxx-mnx)*0.26;
+  const bx=mnx-pad, by=mny-pad, bw=(mxx-mnx)+pad*2, bh=(mxy-mny)+pad*2;
+  if(bw<8||bh<8) return;
+
+  const s=Math.min(1,420/bw);
+  const W=Math.max(8,Math.round(bw*s)), H=Math.max(8,Math.round(bh*s));
+  if(fc.width!==W||fc.height!==H){fc.width=W;fc.height=H;}
+  fctx.setTransform(1,0,0,1,0,0);
+  fctx.clearRect(0,0,W,H);
+
+  for(const t of src.tris){
+    const s0=src.pts[t[0]],s1=src.pts[t[1]],s2=src.pts[t[2]];
+    const d0=dst[t[0]],d1=dst[t[1]],d2=dst[t[2]];
+    const gx=(d0.x+d1.x+d2.x)/3, gy=(d0.y+d1.y+d2.y)/3;
+    const E=1.05;
+    const e0={x:gx+(d0.x-gx)*E,y:gy+(d0.y-gy)*E},
+          e1={x:gx+(d1.x-gx)*E,y:gy+(d1.y-gy)*E},
+          e2={x:gx+(d2.x-gx)*E,y:gy+(d2.y-gy)*E};
+    const x0=s0.x,y0=s0.y,x1=s1.x,y1=s1.y,x2=s2.x,y2=s2.y;
+    const det=(x1-x0)*(y2-y0)-(x2-x0)*(y1-y0);
+    if(Math.abs(det)<1e-6) continue;
+    const a=((d1.x-d0.x)*(y2-y0)-(d2.x-d0.x)*(y1-y0))/det;
+    const b=((d1.y-d0.y)*(y2-y0)-(d2.y-d0.y)*(y1-y0))/det;
+    const c=((d2.x-d0.x)*(x1-x0)-(d1.x-d0.x)*(x2-x0))/det;
+    const d=((d2.y-d0.y)*(x1-x0)-(d1.y-d0.y)*(x2-x0))/det;
+    const e=d0.x-a*x0-c*y0, f=d0.y-b*x0-d*y0;
+    fctx.save();
+    fctx.setTransform(s,0,0,s,-bx*s,-by*s);
+    fctx.beginPath(); fctx.moveTo(e0.x,e0.y); fctx.lineTo(e1.x,e1.y); fctx.lineTo(e2.x,e2.y); fctx.closePath(); fctx.clip();
+    fctx.setTransform(s*a,s*b,s*c,s*d,s*e-bx*s,s*f-by*s);
+    fctx.drawImage(src.img,0,0);
+    fctx.restore();
+  }
+
+  // colour match toward the live scene
+  if(src.mean){
+    const live=meanOf(c=>c.drawImage(vid,0,0,8,8));
+    if(live){
+      const r=Math.round(Math.max(0,Math.min(255,live.r))),
+            g=Math.round(Math.max(0,Math.min(255,live.g))),
+            b=Math.round(Math.max(0,Math.min(255,live.b)));
+      fctx.setTransform(1,0,0,1,0,0);
+      fctx.globalCompositeOperation='source-atop';
+      fctx.fillStyle=`rgba(${r},${g},${b},0.20)`;
+      fctx.fillRect(0,0,W,H);
+      fctx.globalCompositeOperation='source-over';
+    }
+  }
+
+  // feather the edges
+  fctx.setTransform(1,0,0,1,0,0);
+  fctx.globalCompositeOperation='destination-in';
+  fctx.save();
+  fctx.translate(W/2,H/2); fctx.scale(1,H/W);
+  const gr=fctx.createRadialGradient(0,0,W*0.30,0,0,W*0.50);
+  gr.addColorStop(0,'rgba(0,0,0,1)');
+  gr.addColorStop(.74,'rgba(0,0,0,1)');
+  gr.addColorStop(1,'rgba(0,0,0,0)');
+  fctx.fillStyle=gr; fctx.fillRect(-W,-H,W*2,H*2);
+  fctx.restore();
+  fctx.globalCompositeOperation='source-over';
+
+  ctx.save();
+  ctx.globalAlpha=S.blend;
+  ctx.drawImage(fc,0,0,W,H,bx,by,bw,bh);
+  ctx.restore();
+}
+
+/* ============ Santa costume ============ */
+function drawBeard(lm,fw,k){
+  const fore=P(lm,FOREHEAD),chin=P(lm,CHIN);
+  const up=norm(chin,fore), down={x:-up.x,y:-up.y};
+  const cx=(P(lm,CHEEKL).x+P(lm,CHEEKR).x)/2, cy=(fore.y+chin.y)/2;
+  const pts=JAW.map((idx,i)=>{
+    const p=P(lm,idx); let dx=p.x-cx,dy=p.y-cy; const d=Math.hypot(dx,dy)||1;
+    const out=fw*0.11*k, w=1-Math.abs(i-10)/10, sag=fw*0.20*k*w*w;
+    return {x:p.x+dx/d*out+down.x*sag, y:p.y+dy/d*out+down.y*sag, w};
+  });
+  ctx.save();
+  ctx.shadowColor='rgba(0,0,0,.38)'; ctx.shadowBlur=fw*0.10; ctx.shadowOffsetY=fw*0.025;
+  const g=ctx.createLinearGradient(0,fore.y,0,chin.y+fw*0.5);
+  g.addColorStop(0,'#f2f5f8'); g.addColorStop(.55,'#fff'); g.addColorStop(1,'#dde4ea');
+  smoothPath(pts,true); ctx.fillStyle=g; ctx.fill();
+  ctx.restore();
+  for(let i=0;i<pts.length;i++){
+    const p=pts[i], r=fw*(0.055+0.045*p.w)*k;
+    blob(p.x,p.y,r,'#fff');
+    if(i<pts.length-1){const n=pts[i+1];blob((p.x+n.x)/2,(p.y+n.y)/2,r*0.86,'#f7fafc');}
+  }
+  for(let i=4;i<pts.length-4;i+=2){
+    const p=pts[i];
+    blob(p.x-up.x*fw*0.10*k,p.y-up.y*fw*0.10*k,fw*0.05*k,'rgba(226,234,241,.75)');
+  }
+  const ml=P(lm,MOUTHL),mr=P(lm,MOUTHR), mw=dist(ml,mr);
+  ctx.save();
+  ctx.globalCompositeOperation='destination-out';
+  ctx.translate((ml.x+mr.x)/2,(ml.y+mr.y)/2);
+  ctx.rotate(Math.atan2(mr.y-ml.y,mr.x-ml.x));
+  ctx.beginPath(); ctx.ellipse(0,mw*0.05,mw*0.62,mw*0.40,0,0,6.2832); ctx.fill();
+  ctx.restore();
+}
+function drawTache(lm,fw,k){
+  const nb=P(lm,NOSEBOT),ml=P(lm,MOUTHL),mr=P(lm,MOUTHR);
+  const w=dist(ml,mr)*1.28*k;
+  ctx.save();
+  ctx.translate(nb.x,nb.y); ctx.rotate(Math.atan2(mr.y-ml.y,mr.x-ml.x));
+  ctx.shadowColor='rgba(0,0,0,.30)'; ctx.shadowBlur=fw*0.06; ctx.shadowOffsetY=fw*0.012;
+  for(const s of [-1,1]){
+    ctx.beginPath(); ctx.moveTo(0,w*0.06);
+    ctx.quadraticCurveTo(s*w*0.30,w*0.02,s*w*0.52,w*0.16);
+    ctx.quadraticCurveTo(s*w*0.44,w*0.40,s*w*0.16,w*0.34);
+    ctx.quadraticCurveTo(s*w*0.05,w*0.28,0,w*0.30);
+    ctx.closePath(); ctx.fillStyle='#fff'; ctx.fill();
+  }
+  ctx.shadowColor='transparent'; blob(0,w*0.18,w*0.10,'#f4f8fb');
+  ctx.restore();
+}
+function drawBrows(lm,fw,k){
+  for(const set of [LBROW,RBROW]){
+    const pts=set.map(i=>P(lm,i));
+    ctx.save(); ctx.shadowColor='rgba(0,0,0,.25)'; ctx.shadowBlur=fw*0.04;
+    for(let i=0;i<pts.length;i++){
+      blob(pts[i].x,pts[i].y-fw*0.012,fw*0.045*k,'#fff');
+      if(i<pts.length-1){const n=pts[i+1];blob((pts[i].x+n.x)/2,(pts[i].y+n.y)/2-fw*0.012,fw*0.040*k,'#f6f9fc');}
+    }
+    ctx.restore();
+  }
+}
+function drawBlush(lm,fw){
+  for(const i of [BLUSHL,BLUSHR]){
+    const p=P(lm,i), r=fw*0.17;
+    const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+    g.addColorStop(0,'rgba(233,96,86,.34)'); g.addColorStop(1,'rgba(233,96,86,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p.x,p.y,r,0,6.2832); ctx.fill();
+  }
+}
+function drawHat(lm,fw,k){
+  const fore=P(lm,FOREHEAD),chin=P(lm,CHIN);
+  const up=norm(chin,fore);
+  const ang=Math.atan2(up.y,up.x)+Math.PI/2;
+  const w=fw*1.30*k;
+  ctx.save();
+  ctx.translate(fore.x+up.x*fw*0.10, fore.y+up.y*fw*0.10);
+  ctx.rotate(ang);
+  ctx.shadowColor='rgba(0,0,0,.35)'; ctx.shadowBlur=w*0.07; ctx.shadowOffsetY=w*0.02;
+  const tipX=w*0.46,tipY=-w*0.96;
+  ctx.beginPath(); ctx.moveTo(-w*0.50,0);
+  ctx.quadraticCurveTo(-w*0.44,-w*0.56,tipX,tipY);
+  ctx.quadraticCurveTo(w*0.30,-w*0.34,w*0.50,0);
+  ctx.closePath();
+  const rg=ctx.createLinearGradient(-w*0.5,0,w*0.5,-w*0.6);
+  rg.addColorStop(0,'#a7231c'); rg.addColorStop(.45,'#e03a30'); rg.addColorStop(1,'#b82a22');
+  ctx.fillStyle=rg; ctx.fill(); ctx.shadowColor='transparent';
+  ctx.beginPath(); ctx.moveTo(-w*0.56,-w*0.03);
+  ctx.quadraticCurveTo(0,-w*0.17,w*0.56,-w*0.03);
+  ctx.quadraticCurveTo(0,w*0.17,-w*0.56,-w*0.03);
+  ctx.closePath(); ctx.fillStyle='#fff'; ctx.fill();
+  for(let i=-5;i<=5;i++) blob(i*w*0.105,-w*0.035-Math.abs(i)*w*0.008,w*0.072,i%2?'#f3f7fa':'#fff');
+  blob(tipX,tipY,w*0.15,'#fff'); blob(tipX-w*0.05,tipY-w*0.04,w*0.10,'#f1f6fa');
+  ctx.restore();
+}
+
+/* ============ snow ============ */
+const flakes=Array.from({length:70},()=>({
+  x:Math.random(),y:Math.random(),r:Math.random()*2.4+1,
+  s:Math.random()*0.0011+0.0004,d:Math.random()*6.28}));
+function drawSnow(){
+  ctx.save(); ctx.fillStyle='rgba(255,255,255,.82)';
+  for(const f of flakes){
+    f.y+=f.s; f.d+=0.012;
+    if(f.y>1.05){f.y=-0.05;f.x=Math.random();}
+    ctx.beginPath();
+    ctx.arc((f.x+Math.sin(f.d)*0.012)*cv.width,f.y*cv.height,f.r*(cv.width/900),0,6.2832);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ============ loop ============ */
+let landmarker=null,lastT=-1,smooth=null;
+function ema(lm){
+  if(!smooth||smooth.length!==lm.length){smooth=lm.map(p=>({x:p.x,y:p.y,z:p.z}));return smooth;}
+  const A=0.55;
+  for(let i=0;i<lm.length;i++){
+    smooth[i].x+=(lm[i].x-smooth[i].x)*A;
+    smooth[i].y+=(lm[i].y-smooth[i].y)*A;
+  }
+  return smooth;
+}
+function loop(){
+  requestAnimationFrame(loop);
+  if(!S.ready||vid.readyState<2) return;
+  recalcMap();
+  ctx.clearRect(0,0,cv.width,cv.height);
+  let res=null; const t=performance.now();
+  if(landmarker&&!S.busy&&t!==lastT){
+    lastT=t;
+    try{res=landmarker.detectForVideo(vid,t);}catch(e){}
+  }
+  if(res&&res.faceLandmarks&&res.faceLandmarks.length){
+    const lm=ema(res.faceLandmarks[0]);
+    const fw=dist(P(lm,CHEEKL),P(lm,CHEEKR)), k=S.scale;
+    if(S.mode==='santa'){
+      drawBlush(lm,fw); drawBeard(lm,fw,k); drawTache(lm,fw,k); drawBrows(lm,fw,k); drawHat(lm,fw,k);
+    } else if(S.mode==='swap'){
+      drawSwap(lm,k);
+      if(S.swapHat) drawHat(lm,fw,k);
+    }
+  }
+  if(S.snow) drawSnow();
+}
+
+/* ============ boot ============ */
+function note(m){
+  if(!m){msgBox.style.display='none';return;}
+  msgBox.style.display='block'; msgBox.textContent=m;
+  setTimeout(()=>{if(msgBox.textContent===m)msgBox.style.display='none';},6000);
+}
+function fail(m){msgBox.style.display='block';msgBox.textContent=m;loadBox.style.display='none';}
+
+async function makeLandmarker(delegate){
+  const files=await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10/wasm");
+  return FaceLandmarker.createFromOptions(files,{
+    baseOptions:{
+      modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate
+    },
+    runningMode:"VIDEO", numFaces:1
+  });
+}
+async function boot(){
+  document.getElementById('start').style.display='none';
+  loadBox.style.display='flex';
+  try{
+    vid.srcObject=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    await vid.play();
+  }catch(e){
+    fail('Camera blocked. This page must be opened directly in Safari (not inside another app). Then allow the camera prompt.');
+    return;
+  }
+  try{ landmarker=await makeLandmarker("GPU"); }
+  catch(e){
+    try{ landmarker=await makeLandmarker("CPU"); }
+    catch(e2){ fail('Could not load the face-tracking model. Check the connection and reload.'); return; }
+  }
+  loadBox.style.display='none';
+  S.ready=true; applyMirror(); showUI();
+}
+document.getElementById('go').addEventListener('click',boot);
+
+/* ============ controls ============ */
+const mSanta=document.getElementById('mSanta'),mSwap=document.getElementById('mSwap'),
+      mOff=document.getElementById('mOff'),rowSwap=document.getElementById('rowSwap'),
+      bSnow=document.getElementById('bSnow'),bMir=document.getElementById('bMir'),
+      sz=document.getElementById('sz'),blend=document.getElementById('blend'),
+      swapHat=document.getElementById('swapHat'),file=document.getElementById('file'),
+      ui=document.getElementById('ui');
+
+function setMode(m){
+  S.mode=m;
+  mSanta.classList.toggle('on',m==='santa');
+  mSwap.classList.toggle('on',m==='swap');
+  mOff.classList.toggle('on',m==='off');
+  rowSwap.style.display = m==='swap' ? 'flex' : 'none';
+  if(m==='swap'&&!src.img) note('Tap “Choose photo” and pick a clear, front-on face.');
+  showUI();
+}
+mSanta.onclick=()=>setMode('santa');
+mSwap.onclick =()=>setMode('swap');
+mOff.onclick  =()=>setMode('off');
+document.getElementById('pick').onclick=()=>file.click();
+file.onchange=e=>{ if(e.target.files&&e.target.files[0]) loadPhoto(e.target.files[0]); };
+blend.oninput=()=>{S.blend=blend.value/100;showUI();};
+swapHat.onclick=()=>{S.swapHat=!S.swapHat;swapHat.classList.toggle('on',S.swapHat);showUI();};
+bSnow.onclick=()=>{S.snow=!S.snow;bSnow.classList.toggle('on',S.snow);showUI();};
+function applyMirror(){vid.classList.toggle('mir',S.mirror);}
+bMir.onclick=()=>{S.mirror=!S.mirror;bMir.classList.toggle('on',S.mirror);applyMirror();showUI();};
+sz.oninput=()=>{S.scale=sz.value/100;showUI();};
+
+let hideT=null;
+function showUI(){ui.classList.remove('hide');clearTimeout(hideT);hideT=setTimeout(()=>ui.classList.add('hide'),4800);}
+document.getElementById('tap').addEventListener('click',()=>{
+  if(ui.classList.contains('hide')) showUI();
+  else {ui.classList.add('hide');clearTimeout(hideT);}
+});
+
+loop();
+</script>
+</body>
+</html>
